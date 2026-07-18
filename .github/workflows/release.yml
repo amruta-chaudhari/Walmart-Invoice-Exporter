@@ -56,10 +56,17 @@ jobs:
           cp sidepanel.js temp/Walmart-Invoice-Exporter/
           cp sidepanel.css temp/Walmart-Invoice-Exporter/
           cp sidepanel.state.js temp/Walmart-Invoice-Exporter/
+          cp sidepanel.components.js temp/Walmart-Invoice-Exporter/
           cp sidepanel.view.js temp/Walmart-Invoice-Exporter/
           cp sidepanel.dashboard.js temp/Walmart-Invoice-Exporter/
           cp sidepanel.actions.js temp/Walmart-Invoice-Exporter/
           cp sidepanel.download.js temp/Walmart-Invoice-Exporter/
+          cp sidepanel.settings.js temp/Walmart-Invoice-Exporter/
+
+          # Full-page spending dashboard (opened as its own tab)
+          cp dashboard.html temp/Walmart-Invoice-Exporter/
+          cp dashboard.css temp/Walmart-Invoice-Exporter/
+          cp dashboard.page.js temp/Walmart-Invoice-Exporter/
 
           # Helpful documentation files (optional)
           cp README.md temp/Walmart-Invoice-Exporter/ || true

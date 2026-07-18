@@ -686,6 +686,246 @@ async function convertMultipleOrdersToXlsx(ordersData, ExcelJS, filename = null,
 }
 
 /**
+ * ---------------------------------------------------------------------
+ * Legacy Excel export (pre-6.18 single-sheet layout, opt-in)
+ * ---------------------------------------------------------------------
+ * Recovered verbatim from the workbook shipped before release 6.18, when
+ * a combined export was one wide 'Walmart Orders' sheet: item rows carry
+ * the parent order's fields repeated on every row (so summing a
+ * financial column double-counts), and a missing number renders as 0
+ * rather than blank. That is a real limitation next to the current
+ * Orders+Items writer above, but some users have spreadsheets/macros
+ * built against this exact old shape, so it stays available behind an
+ * explicit opt-in ("Use legacy Excel layout" — design spec §5.3).
+ *
+ * ADDITIVE ONLY: nothing above this block is modified, and the side
+ * panel does not call any of the functions below yet — that wiring
+ * lands in a later phase. The current (non-legacy) writers remain the
+ * default for every export.
+ */
+
+/**
+ * Configure columns for the legacy combined multiple-orders worksheet
+ * (pre-6.18 shape: one row per item, order fields repeated per row).
+ * @param {ExcelJS.Worksheet} worksheet - The worksheet to configure
+ */
+function configureMultipleOrdersColumnsLegacy(worksheet, options = {}) {
+  const columns = [
+    { header: 'Order Number', key: 'orderNumber', width: 20, style: { alignment: { horizontal: "center" } } },
+    { header: 'Order Date', key: 'orderDate', width: 20, style: { alignment: { horizontal: "center" } } },
+    { header: 'Address Recipient', key: 'addressRecipient', width: 24, style: { alignment: { horizontal: "center" } } },
+    { header: 'Shipping Address', key: 'address', width: 45, style: { alignment: { horizontal: "center" } } },
+    { header: 'Delivery Instructions', key: 'deliveryInstructions', width: 36, style: { alignment: { horizontal: "center" } } },
+    { header: 'Payment Method', key: 'paymentMethods', width: 42, style: { alignment: { horizontal: "center" } } },
+    { header: 'Payment Messages', key: 'paymentMessages', width: 52, style: { alignment: { horizontal: "center" } } },
+    { header: 'Subtotal (Before Savings)', key: 'subtotalBeforeSavings', width: 22, style: { numFmt: "$#,##0.00", alignment: { horizontal: "center" } } },
+    { header: 'Savings', key: 'savings', width: 14, style: { numFmt: "$#,##0.00", alignment: { horizontal: "center" } } },
+    { header: 'Subtotal', key: 'orderSubtotal', width: 15, style: { numFmt: "$#,##0.00", alignment: { horizontal: "center" } } },
+    { header: 'Product Name', key: 'productName', width: 60, style: { alignment: { horizontal: "center" } } },
+    { header: 'Quantity', key: 'quantity', width: 10, style: { numFmt: "#,##0", alignment: { horizontal: "center" } } },
+    { header: 'Price', key: 'price', width: 10, style: { numFmt: "$#,##0.00", alignment: { horizontal: "center" } } },
+    { header: 'Delivery Charges', key: 'deliveryCharges', width: 20, style: { numFmt: "$#,##0.00", alignment: { horizontal: "center" } } },
+    { header: 'Bag Fee', key: 'bagFee', width: 12, style: { numFmt: "$#,##0.00", alignment: { horizontal: "center" } } },
+    { header: 'Tax', key: 'tax', width: 10, style: { numFmt: "$#,##0.00", alignment: { horizontal: "center" } } },
+    { header: 'Tip', key: 'tip', width: 10, style: { numFmt: "$#,##0.00", alignment: { horizontal: "center" } } },
+    { header: 'Order Total', key: 'orderTotal', width: 15, style: { numFmt: "$#,##0.00", alignment: { horizontal: "center" } } },
+    { header: 'Delivery Status', key: 'deliveryStatus', width: 20, style: { alignment: { horizontal: "center" } } },
+    { header: 'Product Link', key: 'productLink', width: 60 , style: { font: STYLES.linkFont } },
+    { header: 'Seller(s)', key: 'sellers', width: 26, style: { alignment: { horizontal: "center" } } },
+    { header: 'Fulfillment', key: 'fulfillmentTypes', width: 16, style: { alignment: { horizontal: "center" } } },
+    { header: 'Delivered Date', key: 'deliveredDate', width: 18, style: { alignment: { horizontal: "center" } } },
+    { header: 'Tracking Numbers', key: 'trackingNumbers', width: 28, style: { alignment: { horizontal: "center" } } },
+    { header: 'Payment Split', key: 'paymentSplit', width: 40, style: { alignment: { horizontal: "center" } } },
+    { header: 'Refund', key: 'refund', width: 12, style: { numFmt: "$#,##0.00", alignment: { horizontal: "center" } } },
+    { header: 'Donations', key: 'donations', width: 12, style: { numFmt: "$#,##0.00", alignment: { horizontal: "center" } } },
+    { header: 'Receipt Barcode', key: 'barcodeLink', width: 16, style: { alignment: { horizontal: "center" } } },
+    { header: 'Order Type', key: 'orderType', width: 14, style: { alignment: { horizontal: "center" } } },
+  ];
+  if (options.includeThumbnails) {
+    columns.push({ header: 'Thumbnail', key: 'thumbnail', width: 9, style: { alignment: { horizontal: "center" } } });
+  }
+  worksheet.columns = columns;
+}
+
+/**
+ * Add items from multiple orders to the legacy combined worksheet (one row
+ * per item; order-level fields repeated on every row of that order).
+ * @param {ExcelJS.Worksheet} worksheet - The worksheet to add items to
+ * @param {Array} items - Flattened item+order records (see convertMultipleOrdersToXlsxLegacy)
+ */
+function addMultipleOrderItemsToWorksheetLegacy(worksheet, items) {
+  items.forEach((item) => {
+    const productName = item.productName || "";
+    const productLink = item.productLink || "";
+    worksheet.addRow({
+      orderNumber: item.orderNumber || '',
+      orderDate: item.orderDate || '',
+      addressRecipient: item.addressRecipient || '',
+      address: item.address || '',
+      deliveryInstructions: item.deliveryInstructions || '',
+      paymentMethods: item.paymentMethods || '',
+      paymentMessages: item.paymentMessages || '',
+      subtotalBeforeSavings: parseNumericValue(item.subtotalBeforeSavings),
+      savings: parseNumericValue(item.savings),
+      orderSubtotal: parseNumericValue(item.orderSubtotal),
+      productName,
+      quantity: parseNumericValue(item.quantity),
+      price: parseNumericValue(item.price),
+      deliveryStatus: item.deliveryStatus || '',
+      productLink: {
+        text: truncateText(productName),
+        hyperlink: productLink
+      },
+      deliveryCharges: parseNumericValue(item.deliveryCharges),
+      bagFee: parseNumericValue(item.bagFee),
+      tax: parseNumericValue(item.tax),
+      tip: parseNumericValue(item.tip),
+      orderTotal: parseNumericValue(item.orderTotal),
+      sellers: item.sellers || '',
+      fulfillmentTypes: item.fulfillmentTypes || '',
+      deliveredDate: item.deliveredDate || '',
+      trackingNumbers: item.trackingNumbers || '',
+      paymentSplit: item.paymentSplit || '',
+      // Blank (not $0.00) when the order had no refund or donation.
+      refund: item.refund ? parseNumericValue(item.refund) : '',
+      donations: item.donations ? parseNumericValue(item.donations) : '',
+      barcodeLink: item.barcodeImageUrl
+        ? { text: 'Barcode', hyperlink: item.barcodeImageUrl }
+        : '',
+      orderType: formatOrderType(item.orderType, item.isInStore),
+    });
+  });
+}
+
+/**
+ * Convert a single order to the legacy XLSX layout. A single order was
+ * never split into an Orders+Items pair, so this reuses the exact same
+ * "Order Invoice" sheet, columns, item rows, and summary block as the
+ * current single-order writer below — the only difference is it skips
+ * the frozen/colored header polish that release 6.18 added.
+ * @param {Object} orderDetails - The order details object
+ * @param {Object} ExcelJS - The ExcelJS library
+ * @param {string} filename - Optional custom filename
+ */
+async function convertSingleOrderToXlsxLegacy(orderDetails, ExcelJS, filename = null, options = {}) {
+  const workbook = new ExcelJS.Workbook();
+  const worksheet = workbook.addWorksheet("Order Invoice");
+
+  configureSingleOrderColumns(worksheet, options);
+
+  const items = orderDetails.items || [];
+  addItemsToWorksheet(worksheet, items);
+  addOrderSummary(worksheet, orderDetails);
+  styleSingleOrderWorksheet(worksheet);
+
+  if (options.includeThumbnails) {
+    await embedItemThumbnails(workbook, worksheet, items, worksheet.columns.length);
+  }
+
+  // Download
+  const downloadFilename = filename || `Order_${orderDetails.orderNumber}.xlsx`;
+  await downloadWorkbook(workbook, downloadFilename);
+}
+
+/**
+ * Convert multiple orders into the legacy single-sheet 'Walmart Orders'
+ * workbook (pre-6.18): one row per item, with order-level fields (address,
+ * payment, fees, totals...) repeated on every item row of that order.
+ * Restored verbatim for the opt-in "legacy Excel layout" toggle; the
+ * default combined export is convertMultipleOrdersToXlsx above, which
+ * this function does not touch.
+ * @param {Array} ordersData - Array of order data objects
+ * @param {Object} ExcelJS - The ExcelJS library
+ * @param {string} filename - Optional custom filename
+ */
+async function convertMultipleOrdersToXlsxLegacy(ordersData, ExcelJS, filename = null, options = {}) {
+  const workbook = new ExcelJS.Workbook();
+  const worksheet = workbook.addWorksheet('Walmart Orders');
+
+  // Configure columns for multiple orders
+  configureMultipleOrdersColumnsLegacy(worksheet, options);
+
+  // Flatten all items from all orders into a single list with order info
+  const allItems = [];
+  const ordersArray = Array.isArray(ordersData) ? ordersData : [ordersData];
+
+  ordersArray.forEach((orderDetails) => {
+    const paymentMethodsDetailed = formatPaymentMethodDetails(orderDetails);
+
+    (orderDetails.items || []).forEach((item) => {
+      allItems.push({
+        orderNumber: orderDetails.orderNumber || '',
+        orderDate: orderDetails.orderDate || '',
+        addressRecipient: orderDetails.addressRecipient || '',
+        address: orderDetails.address || '',
+        deliveryInstructions: orderDetails.deliveryInstructions || '',
+        paymentMethods: paymentMethodsDetailed || orderDetails.paymentMethods || '',
+        paymentMessages: orderDetails.paymentMessages || '',
+        subtotalBeforeSavings: orderDetails.subtotalBeforeSavings || '',
+        savings: orderDetails.savings || '',
+        orderSubtotal: orderDetails.orderSubtotal || '',
+        orderTotal: orderDetails.orderTotal || '',
+        productName: item.productName || '',
+        quantity: item.quantity,
+        price: item.price,
+        deliveryStatus: item.deliveryStatus || '',
+        productLink: item.productLink || '',
+        thumbnailUrl: item.thumbnailUrl || '',
+        deliveryCharges: orderDetails.deliveryCharges || '',
+        bagFee: orderDetails.bagFee || '',
+        tax: orderDetails.tax || '',
+        tip: orderDetails.tip || '',
+        refund: orderDetails.refund || '',
+        donations: orderDetails.donations || '',
+        barcodeImageUrl: orderDetails.barcodeImageUrl || '',
+        sellers: orderDetails.sellers || '',
+        fulfillmentTypes: orderDetails.fulfillmentTypes || '',
+        deliveredDate: orderDetails.deliveredDate || '',
+        trackingNumbers: orderDetails.trackingNumbers || '',
+        paymentSplit: orderDetails.paymentSplit || '',
+        orderType: orderDetails.orderType || '',
+        isInStore: Boolean(orderDetails.isInStore),
+      });
+    });
+  });
+
+  // Add all items to worksheet
+  addMultipleOrderItemsToWorksheetLegacy(worksheet, allItems);
+
+  // Apply styling
+  styleMultipleOrdersWorksheet(worksheet);
+
+  if (options.includeThumbnails) {
+    await embedItemThumbnails(workbook, worksheet, allItems, worksheet.columns.length);
+  }
+
+  // Download
+  const downloadFilename = filename || 'Walmart_Orders.xlsx';
+  await downloadWorkbook(workbook, downloadFilename);
+}
+
+/**
+ * Convert order data to the legacy XLSX layout and download — dispatcher
+ * mirroring convertToXlsx (mode 'single' | 'multiple'). Not wired into the
+ * side panel yet; the "Use legacy Excel layout" toggle that routes here
+ * lands in a later phase (design spec §5.3).
+ * @param {Object} orderDetails - The order data (for single) or array of orders (for multiple)
+ * @param {Object} ExcelJS - The ExcelJS library
+ * @param {Object} options - Configuration options
+ * @param {string} options.mode - Export mode: 'single' or 'multiple'
+ * @param {string} options.filename - Optional custom filename
+ */
+async function convertToXlsxLegacy(orderDetails, ExcelJS, options = {}) {
+  const { mode = 'single', filename = null, includeThumbnails = false } = options;
+
+  if (mode === 'single') {
+    return convertSingleOrderToXlsxLegacy(orderDetails, ExcelJS, filename, { includeThumbnails });
+  } else if (mode === 'multiple') {
+    return convertMultipleOrdersToXlsxLegacy(orderDetails, ExcelJS, filename, { includeThumbnails });
+  }
+}
+
+/**
  * CSV / JSON export
  */
 
@@ -1466,8 +1706,10 @@ const SVG_ICONS = {
   SUCCESS_CHECKMARK: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>',
   
   TRASH: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"></path></svg>',
-  
-  PACKAGE: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>',
+
+  // 16x16 (not 14x14) so it visually pairs with DOWNLOAD on the
+  // Single file / Multiple files button pair (spec §5.2).
+  PACKAGE: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>',
   
   INFO_CIRCLE: '<svg width="12" height="12" viewBox="0 0 50 50" fill="none" stroke="currentColor" stroke-width="2"><path d="M 25 2 C 12.309295 2 2 12.309295 2 25 C 2 37.690705 12.309295 48 25 48 C 37.690705 48 48 37.690705 48 25 C 48 12.309295 37.690705 2 25 2 z M 25 4 C 36.609824 4 46 13.390176 46 25 C 46 36.609824 36.609824 46 25 46 C 13.390176 46 4 36.609824 4 25 C 4 13.390176 13.390176 4 25 4 z M 25 11 A 3 3 0 0 0 22 14 A 3 3 0 0 0 25 17 A 3 3 0 0 0 28 14 A 3 3 0 0 0 25 11 z M 21 21 L 21 23 L 22 23 L 23 23 L 23 36 L 22 36 L 21 36 L 21 38 L 22 38 L 23 38 L 27 38 L 28 38 L 29 38 L 29 36 L 28 36 L 27 36 L 27 21 L 26 21 L 22 21 L 21 21 z"></path></svg>',
   
@@ -1481,7 +1723,12 @@ const SVG_ICONS = {
 
   CACHE: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3c4.97 0 9 3.582 9 8s-4.03 8-9 8-9-3.582-9-8 4.03-8 9-8m0-2C6.477 1 2 4.925 2 9.72c0 3.45 2.563 6.43 6 7.723V22h8v-4.558c3.437-1.294 6-4.273 6-7.723 0-4.795-4.477-8.72-10-8.72z"></path></svg>',
 
-  BOLT: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>',
+  // Settings gear (header icon button, spec §5.4).
+  SETTINGS: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>',
+
+  // Order row expand/collapse chevron (spec v7.1 §C) — rotated via CSS on
+  // .order-row.expanded, not swapped for a different icon.
+  CHEVRON_DOWN: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>',
 };
 
 /**
@@ -1517,81 +1764,11 @@ function escapeHtml(value) {
 }
 
 /**
- * Escape text and preserve line breaks
- * @param {string} message - Message text (use \n for line breaks)
- * @returns {string} Safe HTML with <br> tags
- */
-function formatMessageWithBreaks(message) {
-  return escapeHtml(message).replace(/\n/g, '<br>');
-}
-
-/**
- * Create a progress message with spinner and text
- * @param {number} current - Current item number
- * @param {number} total - Total items
- * @param {string} action - Action being performed (e.g., "Collecting data", "Downloading order")
- * @param {string} identifier - Item identifier (e.g., order number)
- * @param {string} spinnerColor - CSS color for spinner (default: var(--success))
- * @returns {string} HTML string
- */
-function createProgressMessage(current, total, action, identifier, spinnerColor = 'var(--success)') {
-  const safeAction = escapeHtml(action);
-  const safeCurrent = escapeHtml(current);
-  const safeTotal = escapeHtml(total);
-  const safeIdentifier = escapeHtml(identifier);
-  return `
-    <span class="loading-spinner" style="border-color: ${spinnerColor}; border-top-color: transparent;"></span>
-    ${safeAction} ${safeCurrent} of ${safeTotal} (#${safeIdentifier})...
-  `;
-}
-
-/**
- * Create a success completion message
- * @param {string} message - Success message text
- * @returns {string} HTML string with success icon
- */
-function createSuccessMessage(message) {
-  const safeMessage = formatMessageWithBreaks(message);
-  return `
-    ${renderIcon('SUCCESS_CHECKMARK', 'var(--success)')}
-    ${safeMessage}
-  `.replace('stroke="currentColor"', 'stroke="var(--success)"');
-}
-
-/**
- * Create a warning completion message (amber) — the operation finished but
- * the user should know something was incomplete.
- * @param {string} message - Warning message text
- * @returns {string} HTML string with warning icon
- */
-function createWarningMessage(message) {
-  const safeMessage = formatMessageWithBreaks(message);
-  return `
-    ${renderIcon('ERROR_CIRCLE', '#b45309')}
-    ${safeMessage}
-  `;
-}
-
-/**
- * Create an error completion message
- * @param {string} message - Error message text
- * @returns {string} HTML string with error icon
- */
-function createErrorMessage(message) {
-  const safeMessage = formatMessageWithBreaks(message);
-  return `
-    ${renderIcon('ERROR_CIRCLE', 'var(--danger)')}
-    ${safeMessage}
-  `.replace('stroke="currentColor"', 'stroke="var(--danger)"');
-}
-
-/**
  * Constants for CSS classes, selectors, and text strings
  */
 const CONSTANTS = {
   // CSS Classes
   CSS_CLASSES: {
-    BTN_SUCCESS: 'btn btn-success',
     BTN_PRIMARY: 'btn btn-primary',
     BTN_DANGER: 'btn btn-danger',
     BTN_CLEAR: 'btn btn-clear',
@@ -1643,13 +1820,7 @@ const CONSTANTS = {
     RETRY_PREFIX: 'Retrying order',
     DELIVERY_LABEL: 'Delivered',
     CART_ICON_TITLE: 'Walmart Invoice Exporter',
-    SELECT_ORDERS: 'Select orders to download',
-    CLEAR_CACHE_BTN: 'Clear Cache',
-    QUICK_EXPORT: 'Quick Export',
-    QUICK_EXPORT_SUCCESS: 'Quick Export completed successfully!',
-    USING_CACHE: 'Using cached data:',
-    ORDERS: 'orders from',
-    PAGES: 'pages',
+    SELECT_ORDERS: 'Orders',
   },
 
   // Chrome Messages
@@ -1657,24 +1828,37 @@ const CONSTANTS = {
     START_COLLECTION: 'startCollection',
     STOP_COLLECTION: 'stopCollection',
     GET_PROGRESS: 'getProgress',
-    CLEAR_CACHE: 'clearCache',
+    // Clears chrome.storage.session's live collection progress + resets
+    // background.js's in-memory CollectionState (spec §4.4) — the ONLY
+    // thing left of the old "Clear Cache" concept. Sent by Settings'
+    // "Delete all saved data" alongside OrderDb.clearAll(); renamed from
+    // the retired 'clearCache' to describe what it actually does now that
+    // there is no more chrome.storage invoice cache to clear.
+    RESET_SESSION_STATE: 'resetSessionState',
     COLLECT_ORDER_NUMBERS: 'collectOrderNumbers',
     CLICK_NEXT_BUTTON: 'clickNextButton',
     BLOCK_IMAGES: 'blockImagesForDownload',
-    DOWNLOAD_XLSX: 'downloadXLSX',
     GET_ORDER_DATA: 'getOrderData',
   },
 
   // Storage Keys
   STORAGE_KEYS: {
-    RATING_HINT_DISMISSED: 'ratingHintDismissed',
-    RATING_HINT_DISMISS_COUNT: 'ratingHintDismissCount',
+    // spec §5.3 — Excel-only opt-in for the pre-6.18 single-sheet layout.
+    LEGACY_EXCEL: 'legacyExcel',
+    // spec §7 risk table — one-time dismissible tip shown where Quick
+    // Export used to be, telling returning users where it went.
   },
 
   // Cache Keys
   CACHE_KEYS: {
+    // Legacy chrome.storage.local keys — retired (spec §4.1). Kept only so
+    // migrateLegacyStorage can find and remove any leftovers on upgrade.
     ORDER_COLLECTION: 'walmart_order_cache',
     INVOICE: 'walmart_invoice_cache',
+    // Live chrome.storage.session key backing in-progress collection
+    // progress (spec §4.1/§4.3) — cleared automatically when the browser
+    // closes; no manual TTL bookkeeping needed.
+    COLLECTION_SESSION: 'walmart_collection_session',
   },
 
   // URL Parameters
@@ -1692,9 +1876,7 @@ const CONSTANTS = {
     COLLECTION_TIMEOUT: 10000,    // Reduced from 30s for faster failure detection
     ELEMENT_POLL_INTERVAL: 200,   // Polling interval for waitForElement
     RETRY_DELAY: 400,
-    RATING_DELAY: 500,
     HINT_DISMISS_DELAY: 5000,
-    CACHE_EXPIRATION: 24 * 60 * 60 * 1000, // 24 hours
     SUCCESS_DISPLAY_DURATION: 10000,       // How long to show success messages
     ERROR_DISPLAY_DURATION: 30000,         // How long to show error messages
     EXPORT_FAIL_DISPLAY: 5000,             // How long to show export failure messages
@@ -1782,12 +1964,200 @@ function isPayloadQualitySummary(summary) {
 }
 
 /**
+ * Normalize any stored order date (ISO '2026-06-14T…', human 'Jun 14, 2026',
+ * or empty) to a sortable 'YYYY-MM-DD' string, else ''. Originally
+ * dashboard-only; moved here (spec 2026-07-17 addendum) so the receipt-style
+ * order list's month grouping and date-range filter (sidepanel.view.js) can
+ * share it with sidepanel.dashboard.js.
+ */
+function normalizeDashboardDate(rawDate) {
+  const text = String(rawDate || '');
+  if (/^\d{4}-\d{2}/.test(text)) return text.slice(0, 10);
+  if (!text) return '';
+  const parsed = new Date(text);
+  if (isNaN(parsed.getTime())) return '';
+  return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
+}
+
+/**
+ * Order list row model & date-range filtering (spec 2026-07-17 addendum,
+ * "list & flow redesign v7.1"). Pure/testable — the DOM assembly that
+ * consumes these lives in sidepanel.view.js's displayOrderNumbers.
+ */
+
+/**
+ * Build one order row's display model from its OrderDb record (if any) and
+ * the title a live collection session may have attached. Every field has a
+ * defensive fallback so a bare/undated/summary-less order number still
+ * renders a usable (if minimal) row.
+ * @param {string} orderNumber - digits-only order number
+ * @param {Object|null} record - an OrderDb record ({orderDate, title, summary, invoice}), or null/undefined
+ * @param {string} [sessionTitle] - title from a live GET_PROGRESS overlay, when present
+ * @returns {Object} row model consumed by sidepanel.view.js's row renderer
+ */
+function buildOrderRowModel(orderNumber, record, sessionTitle) {
+  const summary = (record && record.summary) || null;
+  const invoice = (record && record.invoice) || null;
+
+  const rawDate = (summary && summary.orderDate) || (record && record.orderDate) || (invoice && invoice.orderDate) || '';
+  const normalizedDate = normalizeDashboardDate(rawDate);
+
+  const status = summary && summary.status ? String(summary.status).split(';')[0].trim() : '';
+
+  const itemCount =
+    (summary && summary.itemCount !== '' && summary.itemCount !== undefined && summary.itemCount !== null
+      ? summary.itemCount
+      : null) ??
+    (invoice && Array.isArray(invoice.items) ? invoice.items.length : '') ??
+    '';
+
+  const total = (summary && summary.orderTotal) || (invoice && invoice.orderTotal) || '';
+
+  const hasInvoice = Boolean(invoice) && Number(invoice.schemaVersion || 0) >= CONSTANTS.ORDER_SCHEMA_VERSION;
+
+  const summaryItems =
+    summary && Array.isArray(summary.items)
+      ? summary.items.map((item) => ({ name: item?.name || '', quantity: item?.quantity ?? '' }))
+      : [];
+
+  return {
+    orderNumber,
+    rawDate,
+    normalizedDate,
+    status,
+    itemCount,
+    total,
+    hasInvoice,
+    summaryItems,
+    summary,
+    invoice,
+    title: sessionTitle || (record && record.title) || '',
+  };
+}
+
+/** Month-group label for a row, e.g. "JULY 2026"; undated rows get "NO DATE". */
+function monthGroupLabel(normalizedDate) {
+  if (!normalizedDate) return 'NO DATE';
+  const MONTHS = [
+    'JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE',
+    'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER',
+  ];
+  const monthIndex = Number(normalizedDate.slice(5, 7)) - 1;
+  const label = MONTHS[monthIndex];
+  return label ? `${label} ${normalizedDate.slice(0, 4)}` : 'NO DATE';
+}
+
+/** Short human date for a row's primary line, e.g. "Jul 9". Empty when unknown. */
+function formatRowDateShort(normalizedDate) {
+  if (!normalizedDate) return '';
+  const parsed = new Date(`${normalizedDate}T00:00:00`);
+  if (isNaN(parsed.getTime())) return '';
+  const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return `${MONTHS_SHORT[parsed.getMonth()]} ${parsed.getDate()}`;
+}
+
+/** The "Showing" filter's selectable ranges (excludes "custom", added separately by the UI). */
+const LIST_RANGE_OPTIONS = [
+  { value: 'all', label: 'All time' },
+  { value: 'last3', label: 'Last 3 months' },
+  { value: 'last6', label: 'Last 6 months' },
+  { value: 'thisYear', label: 'This year' },
+  { value: 'lastYear', label: 'Last year' },
+];
+
+/**
+ * Inclusive 'YYYY-MM-DD' bounds for a range value. `from`/`to` are `null`
+ * when unbounded on that side (all-time, or an empty custom field).
+ * @param {string} rangeValue - one of LIST_RANGE_OPTIONS' values, or 'custom'
+ * @param {Date} [now] - injectable for deterministic tests
+ * @param {string} [customFrom] - 'YYYY-MM-DD', only used when rangeValue === 'custom'
+ * @param {string} [customTo] - 'YYYY-MM-DD', only used when rangeValue === 'custom'
+ * @returns {{from: string|null, to: string|null}}
+ */
+function getRangeBounds(rangeValue, now = new Date(), customFrom = '', customTo = '') {
+  const pad = (n) => String(n).padStart(2, '0');
+  const isoOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const today = isoOf(now);
+  const year = now.getFullYear();
+
+  switch (rangeValue) {
+    case 'last3': {
+      const from = new Date(now);
+      from.setMonth(from.getMonth() - 3);
+      return { from: isoOf(from), to: today };
+    }
+    case 'last6': {
+      const from = new Date(now);
+      from.setMonth(from.getMonth() - 6);
+      return { from: isoOf(from), to: today };
+    }
+    case 'thisYear':
+      return { from: `${year}-01-01`, to: `${year}-12-31` };
+    case 'lastYear':
+      return { from: `${year - 1}-01-01`, to: `${year - 1}-12-31` };
+    case 'custom':
+      return { from: customFrom || null, to: customTo || null };
+    default:
+      return { from: null, to: null };
+  }
+}
+
+/** Whether a normalized 'YYYY-MM-DD' date falls within inclusive bounds. Undated never matches a bounded range. */
+function isDateInRange(normalizedDate, bounds) {
+  if (!normalizedDate) return false;
+  if (bounds.from && normalizedDate < bounds.from) return false;
+  if (bounds.to && normalizedDate > bounds.to) return false;
+  return true;
+}
+
+/**
+ * Filter row models (spec §D) down to the ones a "Showing" range should
+ * display. 'all' (or falsy) is a pass-through that also surfaces undated
+ * rows; any bounded range hides undated rows and reports how many were hidden.
+ * @param {Object[]} rows - buildOrderRowModel() results
+ * @param {string} rangeValue - LIST_RANGE_OPTIONS value, or 'custom'/'all'
+ * @param {Object} [options]
+ * @param {Date} [options.now]
+ * @param {string} [options.customFrom]
+ * @param {string} [options.customTo]
+ * @returns {{visible: Object[], hiddenUndatedCount: number}}
+ */
+function filterOrderRowsByRange(rows, rangeValue, { now, customFrom, customTo } = {}) {
+  if (!rangeValue || rangeValue === 'all') {
+    return { visible: rows, hiddenUndatedCount: 0 };
+  }
+  const bounds = getRangeBounds(rangeValue, now, customFrom, customTo);
+  const visible = rows.filter((row) => isDateInRange(row.normalizedDate, bounds));
+  const hiddenUndatedCount = rows.filter((row) => !row.normalizedDate).length;
+  return { visible, hiddenUndatedCount };
+}
+
+/** Filename suffix for the active "Showing" range (spec §D), e.g. '_Last_3_Months', '_2026', '_Custom'; '' for all-time. */
+function getRangeLabelSuffix(rangeValue, now = new Date()) {
+  switch (rangeValue) {
+    case 'last3': return '_Last_3_Months';
+    case 'last6': return '_Last_6_Months';
+    case 'thisYear': return `_${now.getFullYear()}`;
+    case 'lastYear': return `_${now.getFullYear() - 1}`;
+    case 'custom': return '_Custom';
+    default: return '';
+  }
+}
+
+/**
  * Sidepanel UI helpers
  */
-const CACHE_INDICATOR_STYLE = 'cursor: pointer; margin-left: 6px; color: var(--primary); display: inline-flex; align-items: center; gap: 2px; font-size: 10px;';
+const CACHE_INDICATOR_STYLE = 'margin-left: 6px; color: var(--primary); display: inline-flex; align-items: center; gap: 2px; font-size: 10px;';
 const CACHE_INDICATOR_SELECTOR = '[data-cache-indicator="true"]';
 
-function setCollectionButtonsState({ running, startLabel = "Start Collection" }) {
+/**
+ * Show/hide the Collect-orders / Stop-collection button pair. When idle and
+ * no explicit label is given, the start button's label reflects whether the
+ * panel has ever shown any orders (spec v7.1 §A: "Load my orders" first-run
+ * vs. "Check for new orders" returning) — set by view.updateMacroState via
+ * state.app.hasOrders.
+ */
+function setCollectionButtonsState({ running, startLabel } = {}) {
   const startButton = document.getElementById("startCollection");
   const stopButton = document.getElementById("stopCollection");
   if (!startButton || !stopButton) return;
@@ -1797,49 +2167,58 @@ function setCollectionButtonsState({ running, startLabel = "Start Collection" })
 
   if (!running) {
     const label = startButton.querySelector(".btn-text");
-    if (label) label.textContent = startLabel;
+    if (label) {
+      const hasOrders = Boolean(
+        window.Sidepanel && window.Sidepanel.state && window.Sidepanel.state.app && window.Sidepanel.state.app.hasOrders
+      );
+      label.textContent = startLabel || (hasOrders ? "Check for new orders" : "Load my orders");
+    }
   }
 }
 
+/**
+ * Refresh the list heading row's two pieces of live-updating text (spec
+ * v7.1 §B): "Select all N shown" (left) and "Orders (T) · M selected" /
+ * "M selected · of T total" when a date-range filter is hiding rows
+ * (right). `container` is #orderNumbersContainer; its `data-total-orders`
+ * attribute (set by sidepanel.view.js on render) carries the unfiltered
+ * total so this stays the one source of truth for both counts.
+ */
 function updateCheckboxCount(container) {
-  const heading = container.querySelector("h3");
   const checked = container.querySelectorAll('input[type="checkbox"]:not(#selectAll):checked').length;
-  const totalOrders = container.querySelectorAll('input[type="checkbox"]:not(#selectAll)').length;
-  heading.textContent = `${CONSTANTS.TEXT.SELECT_ORDERS} (${totalOrders}) - Selected: ${checked}`;
+  const shown = container.querySelectorAll('input[type="checkbox"]:not(#selectAll)').length;
+  const total = Number(container.dataset.totalOrders || shown);
+
+  const selectAllLabel = container.querySelector('label[for="selectAll"]');
+  if (selectAllLabel) {
+    selectAllLabel.textContent = `Select all ${shown} shown`;
+  }
+
+  const countLine = container.querySelector('#listCountLine');
+  if (countLine) {
+    countLine.textContent =
+      shown === total ? `${CONSTANTS.TEXT.SELECT_ORDERS} (${total}) · ${checked} selected` : `${checked} selected · of ${total} total`;
+  }
 }
 
-function createCacheIndicator(orderNumber, options = {}) {
-  const { onDelete = null, onAfterDelete = null } = options;
+/**
+ * A non-interactive "saved" chip shown next to an order whose full invoice
+ * is already stored in IndexedDB (spec §4.4: "the per-order badge becomes
+ * an informational '✓ saved' chip — no longer a delete control"). The only
+ * way to remove saved data is now Settings' "Delete all saved data"
+ * (sidepanel.settings.js), so this renders no click handler at all.
+ * @param {string} orderNumber - unused beyond the caller's own bookkeeping;
+ *   kept as a parameter for call-site symmetry with the rest of this file.
+ * @returns {HTMLElement}
+ */
+function createCacheIndicator(_orderNumber) {
   const cacheIndicator = document.createElement("span");
   cacheIndicator.dataset.cacheIndicator = "true";
   cacheIndicator.style.cssText = CACHE_INDICATOR_STYLE;
-  cacheIndicator.title = "Click to delete this order's cache";
-  cacheIndicator.innerHTML = renderIcon('CACHE', 'var(--primary)');
+  cacheIndicator.title = "Full invoice saved on this device";
+  cacheIndicator.innerHTML = `${renderIcon('CACHE', 'var(--primary)')}<span>saved</span>`;
   cacheIndicator.style.display = "inline-flex";
-
-  cacheIndicator.addEventListener("click", async (e) => {
-    e.stopPropagation();
-    await deleteInvoiceCache(orderNumber);
-    cacheIndicator.style.display = "none";
-    if (onDelete) onDelete(orderNumber);
-    if (onAfterDelete) onAfterDelete(orderNumber);
-  });
-
   return cacheIndicator;
-}
-
-function createDownloadProgressElement() {
-  let progressDiv = document.getElementById("downloadProgress");
-  if (!progressDiv) {
-    progressDiv = document.createElement("div");
-    progressDiv.id = "downloadProgress";
-    const progressElement = document.getElementById("progress");
-    if (progressElement) {
-      progressElement.style.display = "none";
-      progressElement.insertAdjacentElement("afterend", progressDiv);
-    }
-  }
-  return progressDiv;
 }
 
 /**
@@ -2154,176 +2533,82 @@ function truncateText(text, maxLength = 60, suffix = '...') {
 }
 
 /**
- * Invoice Caching Utilities
+ * Invoice storage helpers (storage unification, spec §4.1)
+ *
+ * Invoices used to be duplicated into a chrome.storage.local
+ * "walmart_invoice_cache" blob with its own 24h TTL and a quota-recovery
+ * path that could silently replace the whole cache with a single order.
+ * That entire layer is retired: IndexedDB (OrderDb, see orderdb.js) is now
+ * the single source of truth for downloaded invoices — see
+ * OrderDataFetcher.fetchOrderData in sidepanel.download.js for the
+ * IndexedDB-first fetch path that replaces getCachedInvoice/cacheInvoice.
+ *
+ * getCachedOrderNumbers is kept (as a DB-backed read) because the per-order
+ * "✓ saved" badge (createCacheIndicator, above — now informational-only,
+ * spec §4.4) still needs to know which orders have a stored invoice. Bulk
+ * deletion lives in one place now: Settings' "Delete all saved data"
+ * (sidepanel.settings.js), which calls OrderDb.clearAll() directly — the
+ * old per-order/bulk chrome.storage invoice-cache deletion helpers
+ * (deleteInvoiceCache, clearAllInvoiceCache) had nothing left to delete and
+ * are removed. A one-time migration folds any surviving walmart_invoice_cache
+ * data into OrderDb (see migrateLegacyStorage).
  */
-
-const INVOICE_CACHE_KEY = CONSTANTS.CACHE_KEYS.INVOICE;
-const INVOICE_CACHE_EXPIRATION = CONSTANTS.TIMING.CACHE_EXPIRATION;
 
 /**
- * Get cached invoice data for an order
- * @param {string} orderNumber - The order number
- * @returns {Promise<Object|null>} Cached invoice data or null if not cached or expired
+ * Which orders have a full invoice stored durably in IndexedDB. Powers the
+ * per-order "✓ saved" badge — replaces the old chrome.storage cache scan.
+ * @returns {Promise<string[]>} order numbers with a stored invoice
  */
-function getCachedInvoice(orderNumber) {
-  return new Promise((resolve) => {
-    chrome.storage.local.get([INVOICE_CACHE_KEY], (result) => {
-      if (!result[INVOICE_CACHE_KEY]) {
-        resolve(null);
-        return;
-      }
-      
-      const cache = result[INVOICE_CACHE_KEY];
-      const cached = cache[orderNumber];
-      
-      if (!cached) {
-        resolve(null);
-        return;
-      }
-      
-      // Check if cache is expired
-      if (Date.now() - cached.timestamp > INVOICE_CACHE_EXPIRATION) {
-        // Remove expired cache
-        deleteInvoiceCache(orderNumber);
-        resolve(null);
-        return;
-      }
-      
-      resolve(cached.data);
-    });
-  });
+async function getCachedOrderNumbers() {
+  try {
+    const records = await OrderDb.getAllOrders();
+    return records.filter((record) => record && record.invoice).map((record) => record.orderNumber);
+  } catch (error) {
+    console.warn('Order DB unavailable for cached-order lookup:', error);
+    return [];
+  }
 }
 
 /**
- * Save invoice data to cache
- * @param {string} orderNumber - The order number
- * @param {Object} invoiceData - The invoice data to cache
+ * One-time, idempotent migration off the retired chrome.storage.local
+ * caches (spec §4.5). Call on every panel/background init — it is a cheap
+ * no-op once both legacy keys are gone (a single chrome.storage.local.get
+ * for two keys). Folds any surviving walmart_invoice_cache entries into
+ * OrderDb (an upsert — safe even if that order is already stored, e.g. a
+ * previous partial migration), then removes both walmart_invoice_cache and
+ * walmart_order_cache. Never touches settings keys (exportMode/
+ * exportFormat/csvPreset/includeThumbnails/incrementalCollect) — a later
+ * phase consolidates those. Safe (a no-op) when both keys are already
+ * absent.
  * @returns {Promise<void>}
  */
-function cacheInvoice(orderNumber, invoiceData) {
-  return new Promise((resolve) => {
-    chrome.storage.local.get([INVOICE_CACHE_KEY], (result) => {
-      const cache = result[INVOICE_CACHE_KEY] || {};
-      
-      cache[orderNumber] = {
-        data: invoiceData,
-        timestamp: Date.now(),
-      };
-      
-      chrome.storage.local.set({ [INVOICE_CACHE_KEY]: cache }, () => {
-        if (chrome.runtime.lastError) {
-          // Handle storage quota exceeded error
-          console.warn(`Failed to cache order ${orderNumber}:`, chrome.runtime.lastError.message);
-          // If quota exceeded, try clearing old entries and retry once
-          if (chrome.runtime.lastError.message.includes('QUOTA_BYTES')) {
-            console.log('Storage quota exceeded, clearing old cache entries...');
-            clearOldCacheEntries().then(() => {
-              // Retry caching after clearing old entries
-              chrome.storage.local.set({ [INVOICE_CACHE_KEY]: { [orderNumber]: cache[orderNumber] } }, () => {
-                if (chrome.runtime.lastError) {
-                  console.error('Still failed to cache after cleanup:', chrome.runtime.lastError.message);
-                }
-                resolve();
-              });
-            });
-            return;
-          }
-        } else {
-          console.log(`Cached invoice data for order ${orderNumber}`);
-        }
-        resolve();
-      });
-    });
-  });
-}
+async function migrateLegacyStorage() {
+  try {
+    const legacyKeys = [CONSTANTS.CACHE_KEYS.INVOICE, CONSTANTS.CACHE_KEYS.ORDER_COLLECTION];
+    const result = await ChromeApi.storageGet(legacyKeys);
 
-/**
- * Clear cache entries older than 12 hours to free up space
- * @returns {Promise<void>}
- */
-function clearOldCacheEntries() {
-  return new Promise((resolve) => {
-    chrome.storage.local.get([INVOICE_CACHE_KEY], (result) => {
-      if (!result[INVOICE_CACHE_KEY]) {
-        resolve();
-        return;
-      }
-      
-      const cache = result[INVOICE_CACHE_KEY];
-      const twelveHoursAgo = Date.now() - (12 * 60 * 60 * 1000);
-      let entriesRemoved = 0;
-      
-      for (const orderNumber of Object.keys(cache)) {
-        if (cache[orderNumber].timestamp < twelveHoursAgo) {
-          delete cache[orderNumber];
-          entriesRemoved++;
+    const legacyInvoiceCache = result[CONSTANTS.CACHE_KEYS.INVOICE];
+    if (legacyInvoiceCache && typeof legacyInvoiceCache === 'object') {
+      for (const [orderNumber, cached] of Object.entries(legacyInvoiceCache)) {
+        // The legacy shape is always { data: invoiceObject, timestamp } —
+        // reject anything else (e.g. a cleared/malformed { data: null }
+        // entry) rather than guessing and storing garbage as an invoice.
+        const invoiceData = cached && cached.data && typeof cached.data === 'object' ? cached.data : null;
+        if (!orderNumber || !invoiceData) continue;
+        try {
+          await OrderDb.putInvoice(orderNumber, invoiceData);
+        } catch (error) {
+          console.warn(`Legacy storage migration: failed to move invoice #${orderNumber} to the order DB:`, error);
         }
       }
-      
-      console.log(`Cleared ${entriesRemoved} old cache entries`);
-      chrome.storage.local.set({ [INVOICE_CACHE_KEY]: cache }, resolve);
-    });
-  });
-}
+    }
 
-/**
- * Delete cached invoice for a specific order
- * @param {string} orderNumber - The order number
- * @returns {Promise<void>}
- */
-function deleteInvoiceCache(orderNumber) {
-  return new Promise((resolve) => {
-    chrome.storage.local.get([INVOICE_CACHE_KEY], (result) => {
-      const cache = result[INVOICE_CACHE_KEY] || {};
-      delete cache[orderNumber];
-      
-      if (Object.keys(cache).length === 0) {
-        chrome.storage.local.remove(INVOICE_CACHE_KEY, resolve);
-      } else {
-        chrome.storage.local.set({ [INVOICE_CACHE_KEY]: cache }, () => {
-          console.log(`Deleted cache for order ${orderNumber}`);
-          resolve();
-        });
-      }
-    });
-  });
-}
-
-/**
- * Get all cached order numbers
- * @returns {Promise<Array>} Array of cached order numbers
- */
-function getCachedOrderNumbers() {
-  return new Promise((resolve) => {
-    chrome.storage.local.get([INVOICE_CACHE_KEY], (result) => {
-      if (!result[INVOICE_CACHE_KEY]) {
-        resolve([]);
-        return;
-      }
-      
-      const orderNumbers = Object.keys(result[INVOICE_CACHE_KEY]);
-      // Filter out expired ones
-      const validOrders = [];
-      for (const order of orderNumbers) {
-        const cached = result[INVOICE_CACHE_KEY][order];
-        if (Date.now() - cached.timestamp <= INVOICE_CACHE_EXPIRATION) {
-          validOrders.push(order);
-        }
-      }
-      resolve(validOrders);
-    });
-  });
-}
-
-/**
- * Clear all invoice cache
- * @returns {Promise<void>}
- */
-function clearAllInvoiceCache() {
-  return new Promise((resolve) => {
-    chrome.storage.local.remove(INVOICE_CACHE_KEY, () => {
-      console.log('All invoice cache cleared');
-      resolve();
-    });
-  });
+    const keysToRemove = legacyKeys.filter((key) => Object.prototype.hasOwnProperty.call(result, key));
+    if (keysToRemove.length > 0) {
+      await ChromeApi.storageRemove(keysToRemove);
+      console.log(`Legacy storage migration: removed ${keysToRemove.join(', ')}`);
+    }
+  } catch (error) {
+    console.warn('Legacy storage migration failed (non-fatal):', error);
+  }
 }
